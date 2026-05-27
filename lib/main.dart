@@ -319,6 +319,14 @@ class _LoginScreenState
   }
 
   @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar:
@@ -366,7 +374,14 @@ class _LoginScreenState
                   _loading ? null : _login,
               child:
                   _loading
-                      ? const CircularProgressIndicator()
+                      ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child:
+                            CircularProgressIndicator(
+                          strokeWidth: 2,
+                        ),
+                      )
                       : const Text(
                         'Entrar',
                       ),
@@ -477,6 +492,17 @@ class _RegisterScreenState
   }
 
   @override
+  void dispose() {
+    _usernameController.dispose();
+    _emailController.dispose();
+    _phoneController.dispose();
+    _passwordController.dispose();
+    _confirmController.dispose();
+
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar:
@@ -563,7 +589,14 @@ class _RegisterScreenState
                         : _register,
                 child:
                     _loading
-                        ? const CircularProgressIndicator()
+                        ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child:
+                              CircularProgressIndicator(
+                            strokeWidth: 2,
+                          ),
+                        )
                         : const Text(
                           'Registrar',
                         ),
@@ -666,17 +699,27 @@ class _HomeTabState
   }
 
   Future<void> _loadLaws() async {
+    final firestore =
+        FirebaseFirestore.instance;
+
     try {
-      final response = await http.get(
-        Uri.parse(
-          buildApiUrl(
-            'https://dadosabertos.camara.leg.br/api/v2/proposicoes?siglaTipo=PL&ordem=DESC&ordenarPor=id&itens=20',
-          ),
-        ),
-        headers: {
-          'Accept': 'application/json',
-        },
-      );
+      final response = await http
+          .get(
+            Uri.parse(
+              buildApiUrl(
+                'https://dadosabertos.camara.leg.br/api/v2/proposicoes?siglaTipo=PL&ordem=DESC&ordenarPor=id&itens=20',
+              ),
+            ),
+            headers: {
+              'Accept':
+                  'application/json',
+            },
+          )
+          .timeout(
+            const Duration(
+              seconds: 10,
+            ),
+          );
 
       if (response.statusCode != 200) {
         throw Exception(
@@ -704,6 +747,28 @@ class _HomeTabState
             };
           }).toList();
 
+      final batch =
+          firestore.batch();
+
+      for (final item in loaded) {
+        final docRef = firestore
+            .collection(
+              'cached_laws',
+            )
+            .doc(item['id']);
+
+        batch.set(docRef, {
+          'id': item['id'],
+          'title': item['title'],
+          'description':
+              item['description'],
+          'updatedAt':
+              FieldValue.serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+
       if (mounted) {
         setState(() {
           laws =
@@ -715,18 +780,87 @@ class _HomeTabState
         });
       }
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
+      try {
+        final snapshot =
+            await firestore
+                .collection(
+                  'cached_laws',
+                )
+                .get(
+                  const GetOptions(
+                    source:
+                        Source.serverAndCache,
+                  ),
+                );
+
+        if (snapshot.docs.isEmpty) {
+          throw Exception(
+            'Cache vazio.',
+          );
+        }
+
+        final cached =
+            snapshot.docs.map((doc) {
+              final data = doc.data();
+
+              return {
+                'id':
+                    data['id']
+                        ?.toString() ??
+                    '',
+                'title':
+                    data['title']
+                        ?.toString() ??
+                    '',
+                'description':
+                    data['description']
+                        ?.toString() ??
+                    '',
+              };
+            }).toList();
+
+        cached.sort((a, b) {
+          return b['id']
+              .toString()
+              .compareTo(
+                a['id'].toString(),
+              );
         });
 
-        ScaffoldMessenger.of(context)
-            .showSnackBar(
-              SnackBar(
-                content:
-                    Text('Erro API: $e'),
-              ),
-            );
+        if (mounted) {
+          setState(() {
+            laws =
+                List<Map<String, dynamic>>.from(
+                  cached.take(20),
+                );
+
+            _loading = false;
+          });
+
+          ScaffoldMessenger.of(context)
+              .showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'API indisponível. Exibindo cache do Firestore.',
+                  ),
+                ),
+              );
+        }
+      } catch (cacheError) {
+        if (mounted) {
+          setState(() {
+            _loading = false;
+          });
+
+          ScaffoldMessenger.of(context)
+              .showSnackBar(
+                SnackBar(
+                  content: Text(
+                    'Erro API: $e | Cache: $cacheError',
+                  ),
+                ),
+              );
+        }
       }
     }
   }
@@ -950,6 +1084,19 @@ class _LawDetailScreenState
               dados['descricaoTipo'] ??
               'Texto indisponível.';
 
+      await FirebaseFirestore.instance
+          .collection(
+            'cached_law_details',
+          )
+          .doc(widget.lawId)
+          .set({
+        'lawId': widget.lawId,
+        'title': widget.title,
+        'text': text,
+        'updatedAt':
+            FieldValue.serverTimestamp(),
+      });
+
       if (mounted) {
         setState(() {
           _text = text;
@@ -957,11 +1104,52 @@ class _LawDetailScreenState
         });
       }
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _text = 'Erro: $e';
-          _loading = false;
-        });
+      try {
+        final cachedDoc =
+            await FirebaseFirestore
+                .instance
+                .collection(
+                  'cached_law_details',
+                )
+                .doc(widget.lawId)
+                .get();
+
+        if (!cachedDoc.exists) {
+          throw Exception(
+            'Nenhum cache encontrado.',
+          );
+        }
+
+        final data =
+            cachedDoc.data()!;
+
+        if (mounted) {
+          setState(() {
+            _text =
+                data['text'] ??
+                'Texto indisponível.';
+
+            _loading = false;
+          });
+
+          ScaffoldMessenger.of(context)
+              .showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'API indisponível. Exibindo cache.',
+                  ),
+                ),
+              );
+        }
+      } catch (cacheError) {
+        if (mounted) {
+          setState(() {
+            _text =
+                'Erro: $e | Cache: $cacheError';
+
+            _loading = false;
+          });
+        }
       }
     }
   }
@@ -998,8 +1186,27 @@ class _LawDetailScreenState
   }
 }
 
-class FavoritesTab extends StatelessWidget {
+class FavoritesTab extends StatefulWidget {
   const FavoritesTab({super.key});
+
+  @override
+  State<FavoritesTab> createState() =>
+      _FavoritesTabState();
+}
+
+class _FavoritesTabState
+    extends State<FavoritesTab> {
+  final TextEditingController
+      _searchController =
+      TextEditingController();
+
+  String _searchQuery = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1014,60 +1221,167 @@ class FavoritesTab extends StatelessWidget {
       );
     }
 
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore
-          .instance
-          .collection('users')
-          .doc(user.uid)
-          .collection('favorites')
-          .orderBy(
-            'createdAt',
-            descending: true,
-          )
-          .snapshots(),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState ==
-            ConnectionState.waiting) {
-          return const Center(
-            child:
-                CircularProgressIndicator(),
-          );
-        }
-
-        if (!snapshot.hasData ||
-            snapshot.data!.docs.isEmpty) {
-          return const Center(
-            child: Text(
-              'Nenhum favorito ainda.',
-            ),
-          );
-        }
-
-        final docs =
-            snapshot.data!.docs;
-
-        return ListView.builder(
+    return Column(
+      children: [
+        Padding(
           padding:
-              const EdgeInsets.all(16),
-          itemCount: docs.length,
-          itemBuilder: (
-            context,
-            index,
-          ) {
-            final data =
-                docs[index].data()
-                    as Map<
-                      String,
-                      dynamic
-                    >;
+              const EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            8,
+          ),
+          child: TextField(
+            controller:
+                _searchController,
+            decoration:
+                InputDecoration(
+              hintText:
+                  'Pesquisar favoritos...',
+              prefixIcon:
+                  const Icon(
+                Icons.search,
+              ),
+              suffixIcon:
+                  _searchQuery.isNotEmpty
+                      ? IconButton(
+                        icon:
+                            const Icon(
+                          Icons.clear,
+                        ),
+                        onPressed: () {
+                          _searchController
+                              .clear();
 
-            return FavoriteCard(
-              docId: docs[index].id,
-              data: data,
-            );
-          },
-        );
-      },
+                          setState(() {
+                            _searchQuery =
+                                '';
+                          });
+                        },
+                      )
+                      : null,
+              border:
+                  OutlineInputBorder(
+                borderRadius:
+                    BorderRadius.circular(
+                  16,
+                ),
+              ),
+            ),
+            onChanged: (value) {
+              setState(() {
+                _searchQuery =
+                    value.trim()
+                        .toLowerCase();
+              });
+            },
+          ),
+        ),
+
+        Expanded(
+          child:
+              StreamBuilder<QuerySnapshot>(
+            stream: FirebaseFirestore
+                .instance
+                .collection('users')
+                .doc(user.uid)
+                .collection(
+                  'favorites',
+                )
+                .orderBy(
+                  'createdAt',
+                  descending: true,
+                )
+                .snapshots(),
+            builder: (
+              context,
+              snapshot,
+            ) {
+              if (snapshot
+                      .connectionState ==
+                  ConnectionState
+                      .waiting) {
+                return const Center(
+                  child:
+                      CircularProgressIndicator(),
+                );
+              }
+
+              if (!snapshot.hasData ||
+                  snapshot
+                      .data!
+                      .docs
+                      .isEmpty) {
+                return const Center(
+                  child: Text(
+                    'Nenhum favorito ainda.',
+                  ),
+                );
+              }
+
+              final docs =
+                  snapshot.data!.docs;
+
+              final filteredDocs =
+                  docs.where((doc) {
+                final data =
+                    doc.data()
+                        as Map<
+                          String,
+                          dynamic
+                        >;
+
+                final title =
+                    (data['title'] ??
+                            '')
+                        .toString()
+                        .toLowerCase();
+
+                return title.contains(
+                  _searchQuery,
+                );
+              }).toList();
+
+              if (filteredDocs
+                  .isEmpty) {
+                return const Center(
+                  child: Text(
+                    'Nenhum resultado encontrado.',
+                  ),
+                );
+              }
+
+              return ListView.builder(
+                padding:
+                    const EdgeInsets.all(
+                  16,
+                ),
+                itemCount:
+                    filteredDocs.length,
+                itemBuilder: (
+                  context,
+                  index,
+                ) {
+                  final data =
+                      filteredDocs[index]
+                              .data()
+                          as Map<
+                            String,
+                            dynamic
+                          >;
+
+                  return FavoriteCard(
+                    docId:
+                        filteredDocs[index]
+                            .id,
+                    data: data,
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }
