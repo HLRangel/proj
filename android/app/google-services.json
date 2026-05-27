@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "687820586368",
+    "project_id": "compendium-aaa17",
+    "storage_bucket": "compendium-aaa17.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:687820586368:android:2ca42e16c81c6160e75565",
+        "android_client_info": {
+          "package_name": "com.example.proj"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDf7CDap0_n38F09eTmzsE32wLvHsKCE1M"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
