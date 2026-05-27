@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'firebase_options.dart';
 
@@ -601,6 +602,68 @@ class HelloScreen extends StatefulWidget {
 
 class _HelloScreenState
     extends State<HelloScreen> {
+  int _selectedIndex = 0;
+
+  final List<Widget> _pages = const [
+    HomeTab(),
+    FavoritesTab(),
+  ];
+
+  Future<void> _logout() async {
+    await FirebaseAuth.instance.signOut();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user =
+        FirebaseAuth.instance.currentUser;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          'Olá, ${user?.displayName ?? 'Usuário'}',
+        ),
+        actions: [
+          IconButton(
+            onPressed: _logout,
+            icon: const Icon(Icons.logout),
+          ),
+        ],
+      ),
+      body: _pages[_selectedIndex],
+      bottomNavigationBar:
+          BottomNavigationBar(
+        currentIndex: _selectedIndex,
+        onTap: (index) {
+          setState(() {
+            _selectedIndex = index;
+          });
+        },
+        items: const [
+          BottomNavigationBarItem(
+            icon: Icon(Icons.home),
+            label: 'Home',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.favorite),
+            label: 'Favoritos',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class HomeTab extends StatefulWidget {
+  const HomeTab({super.key});
+
+  @override
+  State<HomeTab> createState() =>
+      _HomeTabState();
+}
+
+class _HomeTabState
+    extends State<HomeTab> {
   List<Map<String, String>> leis = [];
   List<Map<String, String>> decretos =
       [];
@@ -630,26 +693,67 @@ class _HelloScreenState
 
     setState(() {
       leis = leisJson
-          .map((item) =>
-              Map<String, String>.from(item))
+          .map(
+            (item) =>
+                Map<String, String>.from(item),
+          )
           .toList();
 
       decretos = decretosJson
-          .map((item) =>
-              Map<String, String>.from(item))
+          .map(
+            (item) =>
+                Map<String, String>.from(item),
+          )
           .toList();
     });
   }
 
-  Future<void> _logout() async {
-    await FirebaseAuth.instance.signOut();
+  Future<void> _favoriteItem(
+    Map<String, String> item,
+    String type,
+  ) async {
+    final user =
+        FirebaseAuth.instance.currentUser;
 
-    await GoogleSignIn().signOut();
+    if (user == null) return;
+
+    final docId = item['title']!
+        .replaceAll(' ', '_')
+        .toLowerCase();
+
+    await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .collection('favorites')
+        .doc(docId)
+        .set({
+      'title': item['title'],
+      'description':
+          item['description'],
+      'text': item['text'],
+      'summary': item['summary'],
+      'type': type,
+      'note': '',
+      'createdAt':
+          FieldValue.serverTimestamp(),
+    });
+
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Adicionado aos favoritos',
+          ),
+        ),
+      );
+    }
   }
 
   Widget _buildCard(
     BuildContext context,
     Map<String, String> item,
+    String type,
   ) {
     return GestureDetector(
       onTap: () {
@@ -671,14 +775,6 @@ class _HelloScreenState
           color: const Color(0xFFEFEFEF),
           borderRadius:
               BorderRadius.circular(16),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(0xFF000000)
-                  .withOpacity(0.05),
-              blurRadius: 6,
-              offset: const Offset(0, 3),
-            ),
-          ],
         ),
         child: Column(
           crossAxisAlignment:
@@ -695,83 +791,23 @@ class _HelloScreenState
 
             const SizedBox(height: 8),
 
-            Text(
-              item['description']!,
-              style: const TextStyle(
-                fontSize: 14,
-              ),
-            ),
+            Text(item['description']!),
 
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
 
             Row(
               mainAxisAlignment:
                   MainAxisAlignment.end,
               children: [
-                TextButton(
-                  onPressed: () {
-                    showDialog(
-                      context: context,
-                      builder: (_) =>
-                          AlertDialog(
-                        title:
-                            Text(item['title']!),
-                        content:
-                            SingleChildScrollView(
-                          child: Text(
-                            item['summary'] ??
-                                'Sem resumo disponível.',
-                          ),
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () =>
-                                Navigator.pop(
-                                    context),
-                            child:
-                                const Text(
-                              'Fechar',
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                  child:
-                      const Text('Ver resumo'),
-                ),
-
-                TextButton(
-                  onPressed: () async {
-                    final summary =
-                        item['summary'] ?? '';
-
-                    const link =
-                        'https://example.com/item';
-
-                    final textToCopy =
-                        '$summary\n\n$link';
-
-                    await Clipboard.setData(
-                      ClipboardData(
-                        text: textToCopy,
-                      ),
-                    );
-
-                    if (mounted) {
-                      ScaffoldMessenger.of(
-                              context)
-                          .showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Copiado para a área de transferência',
-                          ),
-                        ),
-                      );
-                    }
-                  },
-                  child:
-                      const Text('Compartilhar'),
+                IconButton(
+                  icon: const Icon(
+                    Icons.favorite_border,
+                  ),
+                  onPressed: () =>
+                      _favoriteItem(
+                    item,
+                    type,
+                  ),
                 ),
               ],
             ),
@@ -782,9 +818,9 @@ class _HelloScreenState
   }
 
   Widget _buildSection(
-    BuildContext context,
     String title,
     List<Map<String, String>> items,
+    String type,
   ) {
     return Column(
       crossAxisAlignment:
@@ -794,22 +830,18 @@ class _HelloScreenState
           title,
           style: const TextStyle(
             fontSize: 22,
-            fontWeight: FontWeight.bold,
+            fontWeight:
+                FontWeight.bold,
           ),
         ),
 
         const SizedBox(height: 16),
 
-        ...items
-            .map((item) =>
-                _buildCard(context, item))
-            .toList(),
-
-        Center(
-          child: TextButton(
-            onPressed: () {},
-            child:
-                const Text('Ver mais...'),
+        ...items.map(
+          (item) => _buildCard(
+            context,
+            item,
+            type,
           ),
         ),
 
@@ -820,51 +852,370 @@ class _HelloScreenState
 
   @override
   Widget build(BuildContext context) {
+    if (leis.isEmpty &&
+        decretos.isEmpty) {
+      return const Center(
+        child:
+            CircularProgressIndicator(),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _buildSection(
+          'Novas Leis Ordinárias',
+          leis,
+          'lei',
+        ),
+        _buildSection(
+          'Novos Decretos',
+          decretos,
+          'decreto',
+        ),
+      ],
+    );
+  }
+}
+
+class FavoritesTab extends StatelessWidget {
+  const FavoritesTab({super.key});
+
+  @override
+  Widget build(BuildContext context) {
     final user =
         FirebaseAuth.instance.currentUser;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          'Olá, ${user?.displayName ?? 'Usuário'}',
+    if (user == null) {
+      return const Center(
+        child: Text(
+          'Usuário não autenticado',
         ),
-        actions: [
-          IconButton(
-            onPressed: _logout,
-            icon:
-                const Icon(Icons.logout),
+      );
+    }
+
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .collection('favorites')
+          .orderBy(
+            'createdAt',
+            descending: true,
+          )
+          .snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState ==
+            ConnectionState.waiting) {
+          return const Center(
+            child:
+                CircularProgressIndicator(),
+          );
+        }
+
+        if (!snapshot.hasData ||
+            snapshot.data!.docs.isEmpty) {
+          return const Center(
+            child: Text(
+              'Nenhum favorito ainda.',
+            ),
+          );
+        }
+
+        final docs =
+            snapshot.data!.docs;
+
+        return ListView.builder(
+          padding:
+              const EdgeInsets.all(16),
+          itemCount: docs.length,
+          itemBuilder: (context, index) {
+            final data = docs[index]
+                    .data()
+                as Map<String, dynamic>;
+
+            return FavoriteCard(
+              docId: docs[index].id,
+              data: data,
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+
+class FavoriteCard
+    extends StatelessWidget {
+  final String docId;
+  final Map<String, dynamic> data;
+
+  const FavoriteCard({
+    super.key,
+    required this.docId,
+    required this.data,
+  });
+
+  Future<void> _deleteFavorite()
+      async {
+    final user =
+        FirebaseAuth.instance.currentUser;
+
+    if (user == null) return;
+
+    await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .collection('favorites')
+        .doc(docId)
+        .delete();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin:
+          const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFEFEF),
+        borderRadius:
+            BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment:
+            CrossAxisAlignment.start,
+        children: [
+          Text(
+            data['title'] ?? '',
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight:
+                  FontWeight.bold,
+            ),
+          ),
+
+          const SizedBox(height: 8),
+
+          Text(
+            data['description'] ?? '',
+          ),
+
+          const SizedBox(height: 12),
+
+          Row(
+            mainAxisAlignment:
+                MainAxisAlignment.end,
+            children: [
+              IconButton(
+                icon: const Icon(
+                  Icons.note,
+                ),
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          NoteScreen(
+                        docId: docId,
+                        data: data,
+                      ),
+                    ),
+                  );
+                },
+              ),
+
+              IconButton(
+                icon: const Icon(
+                  Icons.delete,
+                ),
+                onPressed:
+                    _deleteFavorite,
+              ),
+            ],
           ),
         ],
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints:
-              const BoxConstraints(
-            maxWidth: 600,
+    );
+  }
+}
+
+class NoteScreen extends StatefulWidget {
+  final String docId;
+  final Map<String, dynamic> data;
+
+  const NoteScreen({
+    super.key,
+    required this.docId,
+    required this.data,
+  });
+
+  @override
+  State<NoteScreen> createState() =>
+      _NoteScreenState();
+}
+
+class _NoteScreenState
+    extends State<NoteScreen> {
+  late TextEditingController
+      _controller;
+
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _controller = TextEditingController(
+      text: widget.data['note'] ?? '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveNote() async {
+    final user =
+        FirebaseAuth.instance.currentUser;
+
+    if (user == null) return;
+
+    setState(() {
+      _saving = true;
+    });
+
+    try {
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .collection('favorites')
+          .doc(widget.docId)
+          .update({
+        'note':
+            _controller.text.trim(),
+        'updatedAt':
+            FieldValue.serverTimestamp(),
+      });
+
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Nota salva com sucesso',
+            ),
           ),
-          child: leis.isEmpty &&
-                  decretos.isEmpty
-              ? const Center(
-                  child:
-                      CircularProgressIndicator(),
-                )
-              : ListView(
-                  padding:
-                      const EdgeInsets.all(
-                          16),
-                  children: [
-                    _buildSection(
-                      context,
-                      'Novas Leis Ordinárias',
-                      leis,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(
+          SnackBar(
+            content: Text(
+              'Erro ao salvar nota: $e',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Notas'),
+        actions: [
+          IconButton(
+            icon: _saving
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child:
+                        CircularProgressIndicator(
+                      strokeWidth: 2,
                     ),
-                    _buildSection(
-                      context,
-                      'Novos Decretos',
-                      decretos,
-                    ),
-                  ],
+                  )
+                : const Icon(
+                    Icons.save,
+                  ),
+            onPressed:
+                _saving ? null : _saveNote,
+          ),
+        ],
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment:
+              CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.data['title'] ?? '',
+              style: const TextStyle(
+                fontSize: 22,
+                fontWeight:
+                    FontWeight.bold,
+              ),
+            ),
+
+            const SizedBox(height: 8),
+
+            Text(
+              widget.data['description'] ??
+                  '',
+              style: const TextStyle(
+                color: Colors.grey,
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            Expanded(
+              child: TextField(
+                controller: _controller,
+                expands: true,
+                maxLines: null,
+                minLines: null,
+                textAlignVertical:
+                    TextAlignVertical.top,
+                decoration:
+                    const InputDecoration(
+                  hintText:
+                      'Digite suas anotações...',
+                  border:
+                      OutlineInputBorder(),
                 ),
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: _saving
+                    ? null
+                    : _saveNote,
+                icon:
+                    const Icon(Icons.save),
+                label: const Text(
+                  'Salvar Nota',
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
